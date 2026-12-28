@@ -26,6 +26,8 @@ def photos():
             ex[0x0132] = when.strftime("%Y:%m:%d %H:%M:%S")
             ex.get_ifd(0x8769)[0x9003] = when.strftime("%Y:%m:%d %H:%M:%S")
         im.save(path, quality=q, exif=ex)
+        if when:
+            os.utime(path, (when.timestamp(), when.timestamp()))  # a camera file is written when it's shot
 
     place = ls("rperrot/ReconstructionDataSet", "CognacStJacquesDoor")
     noise = ls("EliSchwartz/imagenet-sample-images", "")[::40]
@@ -166,6 +168,8 @@ def run():
     print([t for t, _ in nodes() if t])
     if not title or "10 pulled" not in title:
         fail(f"wanted the 8 party photos + 2 WhatsApp copies, got: {title}")
+    if not find(r"6:00 PM – 7:40 PM", 3)[1]:
+        fail("event dates on screen are wrong")
     ok("pulled the whole event plus friends' WhatsApp copies: " + title)
     tap("Looks the same")
     time.sleep(1)

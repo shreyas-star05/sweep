@@ -205,5 +205,6 @@ object Puller {
         )
     }
 
-    private fun paper(f: Features?) = f != null && f.texty >= Learner.TEXTY && f.faces == 0
+    /** Bills, IDs, whiteboards: text-like and bright. Dim party shots can look text-like too, so brightness matters. */
+    private fun paper(f: Features?) = f != null && f.texty >= Learner.TEXTY && f.bright >= 100f && f.faces == 0
 }

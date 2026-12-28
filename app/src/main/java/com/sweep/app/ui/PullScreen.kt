@@ -256,7 +256,7 @@ private fun PullCell(vm: MainViewModel, m: MediaItem, on: Boolean, anchor: Boole
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (on) BinRed.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.35f))
+                .background(if (on) BinRed.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.35f))
                 .border(if (on || anchor) 3.dp else 0.dp, if (on) BinRed else if (anchor) Accent else Color.Transparent, RoundedCornerShape(12.dp)),
         )
         if (on) {
