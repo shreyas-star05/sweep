@@ -12,8 +12,11 @@ android {
         applicationId = "com.sweep.app"
         minSdk = 30          // Android 11+: needed for the system recycle bin (trash) API
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+
+        // Phones only. The emulator test adds x86_64 with -PtestAbi=x86_64.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + listOfNotNull(findProperty("testAbi") as String?) }
     }
 
     // One fixed key, so every new build installs over the previous one and keeps your data.
@@ -72,6 +75,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // Runs the small on-device image model used by "Pull the rest". No network.
+    implementation("com.google.ai.edge.litert:litert:1.4.0")
 
     // Image loading only (local files). The app has no internet permission.
     implementation("io.coil-kt:coil-compose:2.7.0")

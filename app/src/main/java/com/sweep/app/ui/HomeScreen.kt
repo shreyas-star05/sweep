@@ -171,7 +171,49 @@ fun HomeScreen(vm: MainViewModel) {
             }
         }
 
+        val batch = vm.lastBatch
+        if (batch != null && System.currentTimeMillis() - batch.at < 86_400_000L) {
+            item {
+                Banner(
+                    "Last pull: ${fmtInt(batch.count)} binned · ${fmtBytes(batch.bytes)}",
+                    "Undo, bring them all back",
+                    KeepGreen,
+                ) { vm.undoBatch() }
+            }
+        }
+
+        if (vm.matching) {
+            item {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Surface1)
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        "🧲 Learning what's in your photos… ${fmtInt(vm.matched)} / ${fmtInt(vm.matchTotal)}",
+                        color = TextHi,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { if (vm.matchTotal > 0) vm.matched.toFloat() / vm.matchTotal else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Accent,
+                        trackColor = Surface2,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("One time only. Keep Sweep open; you can use it meanwhile.", color = TextLo, fontSize = 12.sp)
+                }
+            }
+        }
+
         item { SmartRow(vm) }
+
+        item {
+            Banner("🧲 Pull the rest", "Pick a photo, bin its whole event", Accent) { vm.go(Screen.Pick) }
+        }
 
         item { SectionTitle("Quick wins") }
         item { TileGrid(quickWins) }
@@ -339,7 +381,7 @@ private fun Tile(s: TileSpec, modifier: Modifier) {
 }
 
 @Composable
-private fun Banner(title: String, action: String, color: Color, onClick: () -> Unit) {
+internal fun Banner(title: String, action: String, color: Color, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

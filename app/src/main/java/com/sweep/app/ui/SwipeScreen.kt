@@ -171,6 +171,7 @@ fun SwipeScreen(vm: MainViewModel, deck: Deck) {
                                 onSwiped = { keep -> vm.decide(topId, if (keep) Action.KEEP else Action.BIN) },
                                 onDoubleTap = { act(FlyDir.RIGHT, Action.FAV) },
                                 onLooks = { gid -> vm.go(Screen.Looks(gid)) },
+                                onPull = if (deck.blitz) null else ({ if (fly == null) vm.openPull(topId) }),
                             )
                         }
                     }
@@ -236,6 +237,7 @@ private fun MediaCard(
     onSwiped: (Boolean) -> Unit,
     onDoubleTap: () -> Unit,
     onLooks: (Int) -> Unit,
+    onPull: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -316,6 +318,12 @@ private fun MediaCard(
         detectTapGestures(
             onDoubleTap = { onDoubleTap() },
             onTap = { if (item.isVideo) playing = !playing },
+            onLongPress = {
+                if (onPull != null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onPull()
+                }
+            },
         )
     }
 
@@ -416,6 +424,10 @@ private fun MediaCard(
                 .align(Alignment.BottomStart)
                 .padding(16.dp),
         ) {
+            if (onPull != null && isTop) {
+                PhotoChip("🧲 Hold to pull the rest", color = Accent2, onClick = onPull)
+                Spacer(Modifier.height(8.dp))
+            }
             if (group != null && isTop) {
                 PhotoChip(
                     "👯 ${group.ids.size} look-alikes · compare",

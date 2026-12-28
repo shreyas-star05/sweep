@@ -47,6 +47,8 @@ data class MediaItem(
     val durationMs: Long,
     val source: Source,
     val expiresAt: Long = 0L,
+    /** True when `date` is when it was shot, false when it is only when the file appeared. */
+    val taken: Boolean = false,
 )
 
 enum class Status(val code: Int) {

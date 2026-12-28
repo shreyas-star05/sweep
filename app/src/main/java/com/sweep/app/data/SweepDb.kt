@@ -5,12 +5,14 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.sweep.app.analysis.Analyzer
+import com.sweep.app.analysis.Embedder
 import com.sweep.app.analysis.Features
+import com.sweep.app.analysis.Vec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Local-only storage: your decisions, image analysis results and stats. */
-class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 1) {
+class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE status(id INTEGER PRIMARY KEY, st INTEGER NOT NULL, ts INTEGER NOT NULL, size INTEGER NOT NULL DEFAULT 0, keys TEXT)")
@@ -19,9 +21,15 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 1)
         db.execSQL("CREATE TABLE feat(id INTEGER PRIMARY KEY, ver INTEGER, dhash INTEGER, sharp REAL, bright REAL, colorful REAL, texty REAL, faces INTEGER, emb BLOB)")
         db.execSQL("CREATE TABLE log(ts INTEGER NOT NULL, act INTEGER NOT NULL, bytes INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
+        createVec(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createVec(db)
+    }
+
+    private fun createVec(db: SQLiteDatabase) =
+        db.execSQL("CREATE TABLE IF NOT EXISTS vec(id INTEGER PRIMARY KEY, ver INTEGER NOT NULL, v BLOB NOT NULL)")
 
     class Row(val status: Status, val keys: List<String>)
 
@@ -61,6 +69,21 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 1)
         try {
             val cv = ContentValues().apply { put("st", st.code) }
             for (id in ids) db.update("status", cv, "id=?", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Many decisions at once. Saved without traits on purpose: binning 300 photos of one event says
+     * nothing about your taste, and must not teach Smart Sweep to push every camera photo.
+     */
+    fun setMany(rows: List<Triple<Long, Status?, Long>>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for ((id, st, size) in rows) setStatus(id, st, size, emptyList())
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -142,6 +165,35 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 1)
                     put("emb", toBlob(f.emb))
                 }
                 db.insertWithOnConflict("feat", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ---- what each picture is of (used by "pull the rest")
+
+    fun loadVecs(): HashMap<Long, Vec> {
+        val out = HashMap<Long, Vec>()
+        readableDatabase.rawQuery("SELECT id, v FROM vec WHERE ver=?", arrayOf(Embedder.VERSION.toString())).use { c ->
+            while (c.moveToNext()) out[c.getLong(0)] = Vec(c.getBlob(1))
+        }
+        return out
+    }
+
+    fun saveVecs(list: List<Pair<Long, Vec>>) {
+        if (list.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for ((id, v) in list) {
+                val cv = ContentValues().apply {
+                    put("id", id)
+                    put("ver", Embedder.VERSION)
+                    put("v", v.b)
+                }
+                db.insertWithOnConflict("vec", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
             db.setTransactionSuccessful()
         } finally {

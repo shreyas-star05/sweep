@@ -82,6 +82,7 @@ class MediaRepository(private val context: Context) {
                         durationMs = if (c.isNull(iDur)) 0L else c.getLong(iDur),
                         source = Source.classify(rel, bucket, name),
                         expiresAt = if (c.isNull(iExp)) 0L else c.getLong(iExp) * 1000L,
+                        taken = taken > 0L,
                     )
                 }
             }

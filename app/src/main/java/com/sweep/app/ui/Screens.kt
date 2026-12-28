@@ -397,6 +397,16 @@ fun BinScreen(vm: MainViewModel) {
             fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+        val batch = vm.lastBatch
+        if (batch != null) {
+            Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Banner(
+                    "Last pull: ${fmtInt(batch.count)} binned on ${fmtDay(batch.at)}",
+                    "Undo, bring them all back",
+                    KeepGreen,
+                ) { vm.undoBatch() }
+            }
+        }
         when {
             vm.trashLoading && list.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)

@@ -30,11 +30,14 @@ import com.sweep.app.ui.HomeScreen
 import com.sweep.app.ui.LookalikesScreen
 import com.sweep.app.ui.MonthsScreen
 import com.sweep.app.ui.PermissionScreen
+import com.sweep.app.ui.PickScreen
 import com.sweep.app.ui.PileScreen
+import com.sweep.app.ui.PullScreen
 import com.sweep.app.ui.StatsScreen
 import com.sweep.app.ui.SwipeScreen
 import com.sweep.app.ui.SweepTheme
 import com.sweep.app.ui.ToastHost
+import com.sweep.app.ui.UndoBar
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +97,8 @@ fun Root(vm: MainViewModel) {
                         is Screen.Pile -> PileScreen(vm, s.type)
                         is Screen.Looks -> LookalikesScreen(vm, s.groupId)
                         is Screen.Months -> MonthsScreen(vm)
+                        is Screen.Pick -> PickScreen(vm)
+                        is Screen.Pull -> PullScreen(vm, s.anchor)
                         is Screen.Bin -> BinScreen(vm)
                         is Screen.Stats -> StatsScreen(vm)
                     }
@@ -101,5 +106,6 @@ fun Root(vm: MainViewModel) {
             }
         }
         ToastHost(vm, Modifier.align(Alignment.BottomCenter))
+        UndoBar(vm, Modifier.align(Alignment.TopCenter))
     }
 }

@@ -26,9 +26,20 @@ Every push to `main` builds a new APK automatically. New builds install over the
 - Traits: source app and folder, size, age, video length, blurry, dark, text-heavy, faces, look-alikes.
 - Looks: a small on-device picture fingerprint, so things that look like what you binned come up next.
 
+**Pull the rest** deletes a whole event at once. Hold any photo while swiping (or open 🧲 Pull the rest and tap one):
+- **Same event**: everything shot around that time, up to a 4-hour gap, plus WhatsApp copies friends sent in the following week that look like it.
+- **Looks the same**: matching pictures from any date (same place, chats, documents, repeated forwards).
+- Sure matches start ticked, unsure ones don't. Favourites and photos you already kept are never ticked for you.
+- **Undo** brings the whole batch back, for as long as it's in the recycle bin.
+
+The first time, Sweep reads your gallery once in the background with a small model built into the app. Mass bins don't teach Smart Sweep.
+
 **Look-alikes** groups burst shots and duplicates, pre-selects the sharpest, and bins the rest in one tap.
 
 **No-popup mode** (Android 12+): grant "Media management" so bins and album moves apply without Android's confirmation sheet.
+
+## Credits
+`looks.tflite` is Google's MobileNet V3 Small image embedder from [tflite-support](https://github.com/tensorflow/tflite-support) (Apache License 2.0), run with LiteRT.
 
 ## Build it yourself
 Open the folder in Android Studio and press Run, or `./gradlew assembleRelease`.

@@ -16,10 +16,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sweep.app.analysis.Analyzer
+import com.sweep.app.analysis.Embedder
 import com.sweep.app.analysis.Features
 import com.sweep.app.analysis.Group
 import com.sweep.app.analysis.Learner
 import com.sweep.app.analysis.Lookalikes
+import com.sweep.app.analysis.PullResult
+import com.sweep.app.analysis.Puller
+import com.sweep.app.analysis.Vec
 import com.sweep.app.analysis.Verdict
 import com.sweep.app.data.MediaItem
 import com.sweep.app.data.MediaRepository
@@ -27,6 +31,7 @@ import com.sweep.app.data.Source
 import com.sweep.app.data.Status
 import com.sweep.app.data.SweepDb
 import com.sweep.app.ui.fmtBytes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -84,6 +89,8 @@ sealed class Screen {
     data class Pile(val type: DeckType) : Screen()
     data class Looks(val groupId: Int? = null) : Screen()
     data object Months : Screen()
+    data object Pick : Screen()
+    data class Pull(val anchor: Long) : Screen()
     data object Bin : Screen()
     data object Stats : Screen()
 }
@@ -124,6 +131,30 @@ class SysReq(val sender: IntentSender, val onResult: (Boolean) -> Unit) {
 class Insight(val label: String, val binRate: Float, val total: Int, val bins: Int)
 
 class SourceRow(val source: Source, val count: Int, val bytes: Long)
+
+/** One mass bin, kept so the whole lot can come back in one tap (also after closing the app). */
+class Batch(val prev: Map<Long, Status?>, val favs: Set<Long>, val bytes: Long, val at: Long) {
+    val count: Int get() = prev.size
+
+    fun encode(): String =
+        "$at;$bytes;" + prev.entries.joinToString(",") { (id, s) -> "$id:${s?.code ?: 0}:${if (id in favs) 1 else 0}" }
+
+    companion object {
+        fun decode(s: String?): Batch? = try {
+            val p = s.orEmpty().split(";")
+            val prev = LinkedHashMap<Long, Status?>()
+            val fv = HashSet<Long>()
+            for (e in p[2].split(",")) {
+                val (id, st, f) = e.split(":")
+                prev[id.toLong()] = Status.of(st.toInt())
+                if (f == "1") fv += id.toLong()
+            }
+            Batch(prev, fv, p[1].toLong(), p[0].toLong())
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
 
 private class UndoEntry(
     val id: Long,
@@ -273,6 +304,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val albums: String?,
         val cleared: Long,
         val freed: Long,
+        val batch: String?,
     )
 
     private var loadJob: Job? = null
@@ -292,6 +324,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     albums = db.getString("albums"),
                     cleared = db.getLong("binned_bytes"),
                     freed = db.getLong("freed_bytes"),
+                    batch = db.getString("last_batch"),
                 )
             }
             loaded.feats?.let { feats.putAll(it) }
@@ -321,6 +354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             clearedBytes = loaded.cleared
             freedBytes = loaded.freed
+            lastBatch = Batch.decode(loaded.batch)
             analyzed = items.count { feats.containsKey(it.id) }
             keyCache.clear()
             loading = false
@@ -352,6 +386,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val l = Learner()
         l.blurT = blurT
         for ((id, keys) in decisionKeys) {
+            if (keys.isEmpty()) continue // mass bins don't teach
             val st = status[id] ?: continue
             val lw = learnOf(st) ?: continue
             l.add(keys, feats[id]?.emb, id, lw.first, lw.second)
@@ -379,7 +414,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (analysisJob?.isActive == true) return
         val todo = items.filter { !feats.containsKey(it.id) }
             .sortedWith(compareBy<MediaItem> { if (status[it.id] == null) 0 else 1 }.thenByDescending { it.date })
-        if (todo.isEmpty()) return
+        if (todo.isEmpty()) {
+            startMatching()
+            return
+        }
         val cr = ctx.contentResolver
         analysisJob = viewModelScope.launch {
             analyzing = true
@@ -403,6 +441,226 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             analyzing = false
             refreshDerived()
+            startMatching()
+        }
+    }
+
+    // ------------------------------------------------------------------ pull the rest
+
+    private val vecs = ConcurrentHashMap<Long, Vec>()
+    private var vecsLoaded = false
+    private val modelIo = Dispatchers.Default.limitedParallelism(1)
+    private var embedder: Embedder? = null
+    private var modelBroken = false
+    private var matchJob: Job? = null
+
+    /** Photos whose contents Sweep knows, out of [matchTotal]. */
+    var matched by mutableIntStateOf(0)
+        private set
+    var matchTotal by mutableIntStateOf(0)
+        private set
+    var matching by mutableStateOf(false)
+        private set
+
+    var pull by mutableStateOf<PullResult?>(null)
+        private set
+    private var pullJob: Job? = null
+
+    var lastBatch by mutableStateOf<Batch?>(null)
+        private set
+    /** Shows the "Undo" bar for a few seconds after a mass bin. */
+    var undoOffer by mutableStateOf<Batch?>(null)
+
+    private suspend fun ensureVecs() {
+        if (vecsLoaded) return
+        val saved = withContext(dbIo) { db.loadVecs() }
+        saved.forEach { (id, v) -> vecs.putIfAbsent(id, v) }
+        vecsLoaded = true
+    }
+
+    /** Runs on [modelIo] only. */
+    private fun embed(item: MediaItem): Vec? {
+        if (modelBroken) return null
+        val e = embedder ?: try {
+            Embedder(ctx).also { embedder = it }
+        } catch (t: Throwable) {
+            modelBroken = true
+            return null
+        }
+        return e.embed(ctx.contentResolver, item)
+    }
+
+    /** One pass over the gallery, newest first. Picks up where it stopped if the app is closed. */
+    private fun startMatching() {
+        if (matchJob?.isActive == true) return
+        matchJob = viewModelScope.launch {
+            ensureVecs()
+            val todo = items.filter { !vecs.containsKey(it.id) }
+            matchTotal = items.size
+            matched = items.size - todo.size
+            if (todo.isEmpty()) return@launch
+            matching = true
+            for (chunk in todo.chunked(40)) {
+                val ok = withContext(modelIo) { chunk.mapNotNull { m -> embed(m)?.let { m.id to it } } }
+                if (modelBroken) {
+                    toast = "Photo matching couldn't start on this phone. Same-event pulls still work."
+                    break
+                }
+                ok.forEach { (id, v) -> vecs[id] = v }
+                withContext(dbIo) { db.saveVecs(ok) }
+                matched += chunk.size
+            }
+            matching = false
+            (screen as? Screen.Pull)?.let { runPull(it.anchor) }
+        }
+    }
+
+    /** Hold a photo: gather everything that belongs with it. */
+    fun openPull(id: Long) {
+        if (!byId.containsKey(id)) return
+        pull = null
+        go(Screen.Pull(id))
+        runPull(id)
+    }
+
+    private fun runPull(id: Long) {
+        val anchor = byId[id] ?: return
+        pullJob?.cancel()
+        pullJob = viewModelScope.launch {
+            ensureVecs()
+            if (!vecs.containsKey(id)) withContext(modelIo) { embed(anchor) }?.let { vecs[id] = it }
+            val pool = items.filter { status[it.id] != Status.BIN_PENDING || it.id == id }
+            val r = withContext(Dispatchers.Default) { Puller.pull(anchor, pool, vecs, feats) }
+            if ((screen as? Screen.Pull)?.anchor == id) pull = r
+        }
+    }
+
+    /** Favourites and photos you already chose to keep are shown but never ticked for you. */
+    fun preTick(id: Long): Boolean = id !in favs && status[id] != Status.KEEP
+
+    fun keptBefore(id: Long): Boolean = status[id] == Status.KEEP
+
+    fun faces(id: Long): Boolean = (feats[id]?.faces ?: 0) > 0
+
+    /** Bins exactly these, nothing else that may be waiting. Nothing is recorded if you cancel. */
+    fun binBatch(ids: List<Long>, then: () -> Unit) {
+        val live = ids.filter { byId.containsKey(it) }
+        if (live.isEmpty()) return
+        binChunk(live.chunked(400), 0, LinkedHashMap(), HashSet(), 0L, then)
+    }
+
+    private fun binChunk(
+        chunks: List<List<Long>>,
+        i: Int,
+        prev: LinkedHashMap<Long, Status?>,
+        fv: HashSet<Long>,
+        bytes: Long,
+        then: () -> Unit,
+    ) {
+        if (i >= chunks.size) {
+            finishBatch(prev, fv, bytes, then)
+            return
+        }
+        val its = chunks[i].mapNotNull { byId[it] }
+        request({ repo.trashRequest(its.map { it.uri }, true) }) { ok ->
+            if (ok) {
+                its.forEach {
+                    prev[it.id] = status[it.id]
+                    if (it.id in favs) fv += it.id
+                }
+                binChunk(chunks, i + 1, prev, fv, bytes + its.sumOf { it.size }, then)
+            } else if (prev.isEmpty()) {
+                if (toast == null) toast = "Nothing was binned."
+            } else {
+                finishBatch(prev, fv, bytes, then) // some went before you stopped; keep those undoable
+            }
+        }
+    }
+
+    private fun finishBatch(prev: Map<Long, Status?>, fv: Set<Long>, bytes: Long, then: () -> Unit) {
+        val sizes = prev.keys.associateWith { byId[it]?.size ?: 0L }
+        prev.keys.forEach {
+            status[it] = Status.BINNED
+            decisionKeys.remove(it)
+            moves.remove(it)
+        }
+        favs = favs - fv
+        items = items.filter { it.id !in prev }
+        byId = byId - prev.keys
+        queue.removeAll { it in prev }
+        undo.removeAll { it.id in prev }
+        undoCount = undo.size
+        clearedBytes += bytes
+        val b = Batch(prev, fv, bytes, System.currentTimeMillis())
+        lastBatch = b
+        undoOffer = b
+        viewModelScope.launch(dbIo) {
+            db.setMany(sizes.map { (id, size) -> Triple(id, Status.BINNED, size) })
+            fv.forEach { db.setFav(it, false) }
+            prev.keys.forEach { db.setMove(it, null) }
+            db.log(Action.BIN.ordinal, bytes)
+            db.addLong("binned_bytes", bytes)
+            db.putString("last_batch", b.encode())
+        }
+        refreshDerived()
+        then()
+    }
+
+    /** Brings the whole last batch back and restores what you'd decided about each photo before. */
+    fun undoBatch() {
+        val b = lastBatch ?: return
+        undoOffer = null
+        viewModelScope.launch {
+            val back = withContext(Dispatchers.IO) { repo.loadTrashed() }.filter { b.prev.containsKey(it.id) }
+            if (back.isEmpty()) {
+                forgetBatch()
+                toast = "Those are no longer in the recycle bin."
+                return@launch
+            }
+            restoreChunk(back.chunked(400), 0, ArrayList(), b)
+        }
+    }
+
+    private fun restoreChunk(chunks: List<List<MediaItem>>, i: Int, done: ArrayList<MediaItem>, b: Batch) {
+        if (i < chunks.size) {
+            request({ repo.trashRequest(chunks[i].map { it.uri }, false) }) { ok ->
+                if (ok) {
+                    done += chunks[i]
+                    restoreChunk(chunks, i + 1, done, b)
+                } else if (done.isNotEmpty()) {
+                    finishRestore(done, b, all = false)
+                }
+            }
+            return
+        }
+        finishRestore(done, b, all = true)
+    }
+
+    private fun finishRestore(done: List<MediaItem>, b: Batch, all: Boolean) {
+        val bytes = done.sumOf { it.size }
+        viewModelScope.launch {
+            withContext(dbIo) {
+                db.setMany(done.map { Triple(it.id, b.prev[it.id], it.size) })
+                done.forEach { if (it.id in b.favs) db.setFav(it.id, true) }
+                db.addLong("binned_bytes", -bytes)
+            }
+            if (all) forgetBatch()
+            toast = "♻️ ${done.size} back in your gallery"
+            load()
+        }
+    }
+
+    private suspend fun forgetBatch() {
+        lastBatch = null
+        undoOffer = null
+        withContext(dbIo) { db.putString("last_batch", "") }
+    }
+
+    override fun onCleared() {
+        // Queued behind any picture still being read, so the model is never closed mid-run.
+        CoroutineScope(modelIo).launch {
+            embedder?.close()
+            embedder = null
         }
     }
 
