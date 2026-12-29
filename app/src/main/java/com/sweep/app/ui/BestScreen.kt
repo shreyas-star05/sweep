@@ -153,7 +153,7 @@ private fun Picks(vm: MainViewModel) {
                 if (m != null) ThumbCell(m, Modifier.aspectRatio(0.8f).clickable { open = p.id }) {
                     PhotoChip(if (p.id in b.liked) "💖" else "${i + 1}", Modifier.align(Alignment.TopStart).padding(6.dp), color = Amber)
                     if (p.others.isNotEmpty()) PhotoChip("+${p.others.size}", Modifier.align(Alignment.TopEnd).padding(6.dp))
-                    PhotoChip(p.marks.words(), Modifier.align(Alignment.BottomStart).padding(6.dp))
+                    PhotoChip(p.marks.words().removeSuffix(", eyes open"), Modifier.align(Alignment.BottomStart).padding(6.dp))
                 }
             }
         }
