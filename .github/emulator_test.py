@@ -106,7 +106,7 @@ def tap(rx, wait=20):
 
 
 def fail(m):
-    print(sh("logcat", "-d", "-t", "400", "AndroidRuntime:E", "tflite:V", "*:S"))
+    print(sh("logcat", "-d", "-t", "400", "AndroidRuntime:E", "tflite:V", "Sweep:V", "*:S"))
     print("RESULT FAIL", m)
     raise SystemExit(1)
 

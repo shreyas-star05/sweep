@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.util.Log
 import com.sweep.app.data.MediaItem
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
@@ -39,7 +40,9 @@ class FaceReader(context: Context) : Closeable {
     private val face112 = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
     private val face192 = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
     private val whole = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888)
-    private val input = ByteBuffer.allocateDirect(FaceMath.DET * FaceMath.DET * 3 * 4).order(ByteOrder.nativeOrder())
+    // one per picture size: the interpreter wants a buffer that is exactly as big as the model's input
+    private val inputs = listOf(FaceMath.DET, 112, 192, 224).associate { it * it to ByteBuffer.allocateDirect(it * it * 3 * 4).order(ByteOrder.nativeOrder()) }
+    private var input = inputs.getValue(112 * 112)
     private val px = IntArray(FaceMath.DET * FaceMath.DET)
 
     /** The finder's outputs by name, whatever order the file keeps them in. */
@@ -68,6 +71,7 @@ class FaceReader(context: Context) : Closeable {
             val faces = found.map { one(bmp, it, real) }
             Portrait(item.id, item.date, if (faces.isEmpty()) 0f else beauty(bmp), faces)
         } catch (e: Throwable) {
+            Log.w("Sweep", "reading faces in ${item.id}", e)
             null
         } finally {
             bmp.recycle()
@@ -139,9 +143,10 @@ class FaceReader(context: Context) : Closeable {
     private inline fun fill(b: Bitmap, put: (Int) -> Unit) {
         val n = b.width * b.height
         b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        input = inputs.getValue(n)
         input.clear()
         for (i in 0 until n) put(px[i])
-        input.flip()
+        input.rewind()
     }
 
     override fun close() {
