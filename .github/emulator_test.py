@@ -189,15 +189,19 @@ def run():
         fail(f"expected {n - 10} photos left, phone lists {visible()}")
     ok("all 10 moved to the recycle bin in one go")
 
-    if not find("UNDO", 3)[1]:
+    asked = None
+    if find("UNDO", 3)[1]:
+        tap("^UNDO$")
+        asked = confirm()
+        time.sleep(4)
+    if visible() != n:  # the bar goes away by itself, sometimes between finding it and tapping it
         print("undo bar gone, using the one on the home screen")
         sh("shell", "input", "keyevent", "BACK")
         time.sleep(1)
         tap("Undo, bring them all back")
-    else:
-        tap("^UNDO$")
-    print("Android asked:", confirm())
-    time.sleep(4)
+        asked = confirm()
+        time.sleep(4)
+    print("Android asked:", asked)
     shot("undone")
     if visible() != n:
         fail(f"undo: expected {n} photos, phone lists {visible()}")
