@@ -269,7 +269,9 @@ def best():
     time.sleep(6)
     sh("logcat", "-c")
     sh("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
-    tap("Best of me", 60)
+    find("Best of me", 60)
+    time.sleep(12)  # the home page moves while it is still looking through new photos
+    tap("Best of me")
     if not find("Pick 3 more", 20)[1]:
         shot("best-choose")
         fail("the page to show your photos did not open")
@@ -338,7 +340,9 @@ def best():
     shot("best-after")
     sh("shell", "am", "force-stop", PKG)
     sh("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
-    tap("Best of me", 60)
+    find("Best of me", 60)
+    time.sleep(5)
+    tap("Best of me")
     if not find("photos of you", 30)[1] or find("Looking for you", 2)[1]:
         shot("best-again")
         fail("it forgot what it knew after closing")
