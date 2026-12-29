@@ -215,6 +215,10 @@ fun HomeScreen(vm: MainViewModel) {
             Banner("🧲 Pull the rest", "Pick a photo, bin its whole event", Accent) { vm.go(Screen.Pick) }
         }
 
+        item {
+            Banner("🌟 Best of me", "Your best shots, picked on this phone", Amber) { vm.openBest() }
+        }
+
         item { SectionTitle("Quick wins") }
         item { TileGrid(quickWins) }
         item { SectionTitle("Browse & sort") }

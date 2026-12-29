@@ -229,7 +229,120 @@ def run():
     if "FATAL EXCEPTION" in sh("logcat", "-d", "AndroidRuntime:E", "*:S"):
         fail("the app crashed somewhere")
     ok("no crashes")
+
+
+def people():
+    """Public test faces: eight photos of one person on eight days, two spoiled copies of the first, and twelve of other people."""
+    from PIL import ImageFilter
+    os.makedirs("pics/me", exist_ok=True)
+    base = "https://raw.githubusercontent.com/serengil/deepface/master/tests/unit/dataset/"
+    me = ["img1", "img2", "img4", "img5", "img6", "img7", "img10", "img11"]
+    others = ["img3", "img13", "img16", "img18", "img20", "img22", "img24", "img26", "img28", "img30", "img53", "img54"]
+    y = dt.datetime.now().replace(hour=11, minute=0, second=0, microsecond=0) - dt.timedelta(days=60)
+    for i, n in enumerate(me + others):
+        im = Image.open(io.BytesIO(urllib.request.urlopen(base + n + ".jpg").read())).convert("RGB")
+        im.thumbnail((1600, 1600))
+        t = y - dt.timedelta(days=3 * i)
+        name = f"me{i}" if n in me else f"other{i}"
+        for kind in ([""] if i else ["", "_blur", "_dark"]):
+            z = im.filter(ImageFilter.GaussianBlur(im.width / 60)) if kind == "_blur" else im.point(lambda v: v // 9) if kind == "_dark" else im
+            u = t + dt.timedelta(minutes=5 if kind else 0)
+            ex = Image.Exif(); ex.get_ifd(0x8769)[0x9003] = u.strftime("%Y:%m:%d %H:%M:%S")
+            z.save(f"pics/me/{name}{kind}.jpg", quality=92, exif=ex)
+            os.utime(f"pics/me/{name}{kind}.jpg", (u.timestamp(), u.timestamp()))
+
+
+def best():
+    """Best of me: show it four photos, and it finds the other four, nobody else, and leaves out the spoiled ones."""
+    sh("shell", "am", "force-stop", PKG)
+    sh("push", "pics/me/.", "/sdcard/DCIM/Camera/", check=True)
+    sh("shell", "content call --uri content://media --method scan_volume --arg external_primary")
+    time.sleep(6)
+    sh("logcat", "-c")
+    sh("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    tap("Best of me", 60)
+    if not find("Pick 3 more", 20)[1]:
+        shot("best-choose")
+        fail("the page to show your photos did not open")
+    time.sleep(2)
+    if find("^With faces$", 3)[1]:
+        tap("^With faces$")
+    time.sleep(3)
+    shot("best-choose")
+    w, h = [int(v) for v in re.search(r"(\d+)x(\d+)", sh("shell", "wm", "size")).groups()]
+
+    def choose(name):
+        for _ in range(14):
+            for t, b in nodes():
+                if t == name and b[3] - b[1] > 100 and b[3] < h * 0.86:
+                    sh("shell", "input", "tap", str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+                    time.sleep(3)
+                    return
+            sh("shell", "input", "swipe", str(w // 2), str(int(h * .7)), str(w // 2), str(int(h * .45)), "500")
+            time.sleep(1)
+        shot("missing")
+        fail("could not find the photo " + name)
+
+    for i in range(4):
+        choose(f"me{i}.jpg")
+    shot("best-chosen")
+    choose("other8.jpg")   # somebody else: refused
+    if not find("4 photos of me", 5)[1]:
+        shot("best-wrong")
+        fail("a photo of someone else was accepted, or one of mine was not")
+    ok("takes four photos of me and refuses someone else's")
+    tap("Find my best")
+    end = time.time() + 240
+    while time.time() < end and find("Looking for you", 1)[1]:
+        time.sleep(2)
+    time.sleep(3)
+    shot("best-picks")
+    seen = [t for t, _ in nodes() if t]
+    print(seen)
+    line = next((t for t in seen if "photos of you" in t), "")
+    if not re.search(r"^(8|9|10) photos of you", line):
+        fail("wanted the 8 good photos (and maybe the spoiled two), got: " + line)
+    if not any(re.search(r"[12] left out", t) for t in seen):
+        fail("the blurred and dark copies should be left out")
+    names = set()
+    for _ in range(6):
+        names |= {t for t, _ in nodes() if re.search(r"^(me|other)\d.*jpg$", t)}
+        sh("shell", "input", "swipe", str(w // 2), str(int(h * .75)), str(w // 2), str(int(h * .4)), "500")
+        time.sleep(1)
+    print("picked:", sorted(names))
+    if any(n.startswith("other") for n in names) or len([n for n in names if n.startswith("me")]) < 7 or any("_" in n for n in names):
+        fail("the picks are wrong: " + str(sorted(names)))
+    ok("finds me and nobody else: " + line)
+    for _ in range(6):
+        sh("shell", "input", "swipe", str(w // 2), str(int(h * .4)), str(w // 2), str(int(h * .8)), "300")
+    time.sleep(1)
+    tap(r"^me\d+\.jpg$")
+    time.sleep(3)
+    shot("best-big")
+    tap("Love it")
+    if not find("Loved", 5)[1]:
+        fail("the heart did not stick")
+    tap("Not this one")
+    time.sleep(1)
+    tap("^Close$")
+    time.sleep(1)
+    shot("best-after")
+    sh("shell", "am", "force-stop", PKG)
+    sh("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    tap("Best of me", 60)
+    if not find("photos of you", 30)[1] or find("Looking for you", 2)[1]:
+        shot("best-again")
+        fail("it forgot what it knew after closing")
+    ok("remembers everything after closing the app")
+    if "FATAL EXCEPTION" in sh("logcat", "-d", "AndroidRuntime:E", "*:S"):
+        fail("the app crashed somewhere")
+    ok("no crashes in Best of me")
     print("RESULT ALL PASSED")
 
 
-photos() if sys.argv[1] == "photos" else run()
+if sys.argv[1] == "photos":
+    photos()
+    people()
+else:
+    run()
+    best()

@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sweep.app.ui.Accent
+import com.sweep.app.ui.BestScreen
 import com.sweep.app.ui.Bg
 import com.sweep.app.ui.BinScreen
 import com.sweep.app.ui.HomeScreen
@@ -99,6 +100,7 @@ fun Root(vm: MainViewModel) {
                         is Screen.Months -> MonthsScreen(vm)
                         is Screen.Pick -> PickScreen(vm)
                         is Screen.Pull -> PullScreen(vm, s.anchor)
+                        is Screen.Best -> BestScreen(vm)
                         is Screen.Bin -> BinScreen(vm)
                         is Screen.Stats -> StatsScreen(vm)
                     }

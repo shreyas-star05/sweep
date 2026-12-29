@@ -91,6 +91,7 @@ sealed class Screen {
     data object Months : Screen()
     data object Pick : Screen()
     data class Pull(val anchor: Long) : Screen()
+    data object Best : Screen()
     data object Bin : Screen()
     data object Stats : Screen()
 }
@@ -362,6 +363,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             refreshDerived()
             refreshStreak()
             startAnalysis()
+            best.refresh()
         }
     }
 
@@ -532,6 +534,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val pool = items.filter { status[it.id] != Status.BIN_PENDING || it.id == id }
             val r = withContext(Dispatchers.Default) { Puller.pull(anchor, pool, vecs, feats) }
             if ((screen as? Screen.Pull)?.anchor == id) pull = r
+        }
+    }
+
+    // ------------------------------------------------------------------ best of me
+
+    val best = BestOfMe(
+        app, viewModelScope, db, dbIo, { toast = it },
+        { items.filter { m -> BestOfMe.worth(m, feats[m.id]?.texty) && status[m.id].let { it != Status.BIN_PENDING && it != Status.BINNED } } },
+        { a, b ->
+            val x = feats[a]; val y = feats[b]
+            x != null && y != null && Analyzer.hamming(x.dhash, y.dhash) <= 6 || (vecs[a]?.let { v -> vecs[b]?.sim(v) } ?: 0f) > 0.93f
+        },
+    )
+
+    fun openBest() {
+        go(Screen.Best)
+        viewModelScope.launch { ensureVecs(); best.open() }
+    }
+
+    /** A heart here also makes it a favourite, so Sweep never suggests binning it. */
+    fun loveBest(id: Long) {
+        val on = id !in best.liked
+        best.like(id, on)
+        if (on && id !in favs) {
+            favs = favs + id
+            viewModelScope.launch(dbIo) { db.setFav(id, true) }
+            refreshTotals()
         }
     }
 

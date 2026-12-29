@@ -6,13 +6,16 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.sweep.app.analysis.Analyzer
 import com.sweep.app.analysis.Embedder
+import com.sweep.app.analysis.Face
+import com.sweep.app.analysis.FaceReader
 import com.sweep.app.analysis.Features
+import com.sweep.app.analysis.Portrait
 import com.sweep.app.analysis.Vec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Local-only storage: your decisions, image analysis results and stats. */
-class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 2) {
+class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE status(id INTEGER PRIMARY KEY, st INTEGER NOT NULL, ts INTEGER NOT NULL, size INTEGER NOT NULL DEFAULT 0, keys TEXT)")
@@ -22,14 +25,19 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 2)
         db.execSQL("CREATE TABLE log(ts INTEGER NOT NULL, act INTEGER NOT NULL, bytes INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
         createVec(db)
+        createPortrait(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createVec(db)
+        if (oldVersion < 3) createPortrait(db)
     }
 
     private fun createVec(db: SQLiteDatabase) =
         db.execSQL("CREATE TABLE IF NOT EXISTS vec(id INTEGER PRIMARY KEY, ver INTEGER NOT NULL, v BLOB NOT NULL)")
+
+    private fun createPortrait(db: SQLiteDatabase) =
+        db.execSQL("CREATE TABLE IF NOT EXISTS portrait(id INTEGER PRIMARY KEY, ver INTEGER NOT NULL, date INTEGER NOT NULL, beauty REAL NOT NULL, faces BLOB)")
 
     class Row(val status: Status, val keys: List<String>)
 
@@ -201,6 +209,54 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 2)
         }
     }
 
+    // ---- the faces in each photo (used by "best of me"); numbers only, and only on this phone
+
+    fun loadPortraits(): HashMap<Long, Portrait> {
+        val out = HashMap<Long, Portrait>()
+        readableDatabase.rawQuery("SELECT id, date, beauty, faces FROM portrait WHERE ver=?", arrayOf(FaceReader.VERSION.toString())).use { c ->
+            while (c.moveToNext()) out[c.getLong(0)] = Portrait(c.getLong(0), c.getLong(1), c.getFloat(2), if (c.isNull(3)) emptyList() else unpackFaces(c.getBlob(3)))
+        }
+        return out
+    }
+
+    fun savePortraits(list: List<Portrait>) {
+        if (list.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (p in list) {
+                val cv = ContentValues().apply {
+                    put("id", p.id)
+                    put("ver", FaceReader.VERSION)
+                    put("date", p.date)
+                    put("beauty", p.beauty)
+                    if (p.faces.isEmpty()) putNull("faces") else put("faces", packFaces(p.faces))
+                }
+                db.insertWithOnConflict("portrait", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun packFaces(l: List<Face>): ByteArray {
+        val b = ByteBuffer.allocate(l.size * FACE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        for (f in l) {
+            for (v in floatArrayOf(f.x, f.y, f.w, f.h, f.eyes, f.smile, f.turned, f.crisp, f.light)) b.putFloat(v)
+            b.putInt(f.px)
+            b.put(f.who)
+        }
+        return b.array()
+    }
+
+    private fun unpackFaces(a: ByteArray): List<Face> {
+        val b = ByteBuffer.wrap(a).order(ByteOrder.LITTLE_ENDIAN)
+        return List(a.size / FACE_BYTES) {
+            Face(b.float, b.float, b.float, b.float, b.float, b.float, b.float, b.float, b.float, b.int, ByteArray(128).also { w -> b.get(w) })
+        }
+    }
+
     // ---- activity log (streaks) and small key/value store
 
     fun log(act: Int, bytes: Long) {
@@ -253,6 +309,7 @@ class SweepDb(context: Context) : SQLiteOpenHelper(context, "sweep.db", null, 2)
     }
 
     companion object {
+        private const val FACE_BYTES = 9 * 4 + 4 + 128
         const val SEP = "\u001F"
     }
 }

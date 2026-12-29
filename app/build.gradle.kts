@@ -12,8 +12,8 @@ android {
         applicationId = "com.sweep.app"
         minSdk = 30          // Android 11+: needed for the system recycle bin (trash) API
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         // Phones only. The emulator test adds x86_64 with -PtestAbi=x86_64.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + listOfNotNull(findProperty("testAbi") as String?) }
