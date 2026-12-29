@@ -49,6 +49,11 @@ def photos():
 
 def sh(*a, check=False):
     r = subprocess.run(["adb", *a], capture_output=True, text=True)
+    for _ in range(5 if check else 0):  # right after boot the photo storage can still refuse files
+        if r.returncode == 0:
+            break
+        time.sleep(4)
+        r = subprocess.run(["adb", *a], capture_output=True, text=True)
     if check and r.returncode:
         raise SystemExit(f"adb {a}: {r.stdout}{r.stderr}")
     return r.stdout
